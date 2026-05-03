@@ -1,0 +1,139 @@
+
+services:
+
+#################################################################################################################################################################################################
+# MILVUS SERVICES
+#################################################################################################################################################################################################
+
+  # stores metadata and configuration information for Milvus, ie the data schema
+  etcd:
+    container_name: milvus-etcd 
+    image: quay.io/coreos/etcd:v3.5.11 
+    volumes:
+      - type: tmpfs # temporary data storage stored in ram 
+        target: /etcd # where the data is stored temporarily
+    #uses port 2379
+    # listens to all urls for requests, 0.0.0.0 
+     # essentially allows the milvus container to communicate with the etcd container    
+    command: etcd -advertise-client-urls http://0.0.0.0:2379 -listen-client-urls http://0.0.0.0:2379
+
+
+  # provides storage for vector data and metadata in milvus, vectors stored as objects in minio 
+  minio:
+    container_name: milvus-minio 
+    image: minio/minio:latest 
+    environment:
+      MINIO_ACCESS_KEY: minioadmin #required
+      MINIO_SECRET_KEY: minioadmin #required
+    ports:
+      - "9001:9001" #ui port
+      - "9000:9000" #main port where services coonect
+    volumes:
+      - type: tmpfs # temporary data storage stored in ram
+        target: /minio_data # where the data is stored temporarily
+    # starts minio server, creating storage in /minio_data on port 9001
+    command: minio server /minio_data --console-address ":9001" 
+
+
+  # ui for milvus database
+  attu:
+      container_name: milvus-attu
+      image: zilliz/attu:latest
+      ports:
+        - "8003:3000"  # Attu runs on 3000 inside the container, map to 8000 on host
+      environment:
+        - MILVUS_URL=milvus-standalone:19530
+      depends_on:
+        - standalone
+
+
+  
+  # provides the core functionality of milvus, standalone combines functionality of storing vectors, metadata and searching within a single instance
+  standalone:
+    container_name: milvus-standalone # container name
+    image: milvusdb/milvus:latest #image version
+    command: ["milvus", "run", "standalone"] #command to run milvus , required
+
+    environment:
+      ETCD_ENDPOINTS: etcd:2379 # etcd endpoint for milvus to use
+      MINIO_ADDRESS: minio:9000 # minio address for milvus to use
+    volumes:
+      - type: tmpfs # temporary data storage stored in ram
+        target: /var/lib/milvus # where the data is stored temporarily
+
+    ports:
+      - "19530:19530" # used for vector search
+      - "9091:9091" # used for ui purposes
+    depends_on:
+      - etcd
+      - minio
+      
+
+#################################################################################################################################################################################################
+# Sentence Transformer SERVICE
+#################################################################################################################################################################################################
+  sentence-transformer:
+      image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.4
+      container_name: sentence_transformer
+      ports:
+        - "8001:80"
+      #which model
+      environment:
+        MODEL_ID: "sentence-transformers/all-MiniLM-L6-v2"
+      
+
+#################################################################################################################################################################################################
+# FASTAPI SERVICE
+#################################################################################################################################################################################################
+
+  fastapi:
+    build:
+      context: .               # Use the current directory
+      dockerfile: Dockerfile
+    container_name: fastapi_backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app  # optional — if you want live reloading or code edits during development
+    depends_on:
+      - etcd
+      - minio
+      - standalone
+      - sentence-transformer
+      - ollama
+
+
+#################################################################################################################################################################################################
+# ollama service
+#################################################################################################################################################################################################
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    entrypoint: ["/bin/sh", "-c"] #overrides the default entrypoint, opens a shell in the container
+    #starts server, gives delay for server to load , pulls the model if it doesnt have it, keeps container running
+    command: ["ollama serve & sleep 5 && ollama pull llama3.2:3b && tail -f /dev/null"]
+
+    volumes:
+      - ollama_data:/root/.ollama
+ 
+#################################################################################################################################################################################################
+# FRONTEND SERVICE  
+#################################################################################################################################################################################################
+
+  frontend:
+    image: nginx:latest
+    container_name: frontend
+    ports:
+      - "8080:80"
+    volumes:
+    - ./src/frontend/index.html:/usr/share/nginx/html/index.html
+    - ./src/frontend/script.js:/usr/share/nginx/html/script.js
+    - ./src/frontend/styles.css:/usr/share/nginx/html/styles.css
+    restart: unless-stopped
+
+
+
+volumes:
+  ollama_data:

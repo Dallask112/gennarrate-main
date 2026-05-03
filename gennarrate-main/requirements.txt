@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+pymilvus
+requests
+sentence-transformers==3.4.1
+python-docx
+PyPDF2
+langchain
+langchain-core
+langchain-ollama
+pdfplumber
+fpdf
+python-multipart
+pathlib
